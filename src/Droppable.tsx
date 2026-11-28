@@ -1,14 +1,19 @@
 import { useDroppable } from '@dnd-kit/core';
+import { memo } from 'react';
 
-type DroppableProps = {
-  children: (props: { isOver: boolean }) => React.ReactNode;
-  squareId: string;
-};
+import { Square, type SquareProps } from './Square.js';
 
-export function Droppable({ children, squareId }: DroppableProps) {
+export const Droppable = memo(function Droppable({
+  squareId,
+  ...square
+}: Omit<SquareProps, 'isOver'>) {
   const { isOver, setNodeRef } = useDroppable({
     id: squareId,
   });
 
-  return <div ref={setNodeRef}>{children({ isOver })}</div>;
-}
+  return (
+    <div ref={setNodeRef}>
+      <Square {...square} squareId={squareId} isOver={isOver} />
+    </div>
+  );
+});

@@ -15,6 +15,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -139,9 +140,44 @@ type ContextType = {
   clearArrows: () => void;
 };
 
-const ChessboardContext = createContext<ContextType | null>(null);
+type LiveState = Pick<
+  ContextType,
+  | 'draggingPiece'
+  | 'currentPosition'
+  | 'positionDifferences'
+  | 'newArrowStartSquare'
+  | 'newArrowOverSquare'
+  | 'internalArrows'
+>;
+type DragRules = Pick<ContextType, 'allowDragging' | 'canDragPiece'>;
+type Settings = Omit<ContextType, keyof LiveState | keyof DragRules>;
 
-export const useChessboardContext = () => use(ChessboardContext) as ContextType;
+export const ChessboardSettingsContext = createContext<{
+  settings: Settings;
+  liveRef: React.RefObject<LiveState>;
+  dragStarts: React.RefObject<number>;
+} | null>(null);
+export const ChessboardLiveContext = createContext<LiveState | null>(null);
+export const ChessboardDragContext = createContext<DragRules | null>(null);
+
+export const useChessboardContext = () => {
+  const settings = use(ChessboardSettingsContext)?.settings;
+  const live = use(ChessboardLiveContext);
+  const dragRules = use(ChessboardDragContext);
+
+  return useMemo(() => {
+    if (!settings || !live || !dragRules) {
+      return null;
+    }
+
+    return { ...settings, ...live, ...dragRules };
+  }, [settings, live, dragRules]) as ContextType;
+};
+
+// Pointer-based detection for mouse and touch, rectangle intersection for keyboards.
+function collisionDetection(args: Parameters<typeof pointerWithin>[0]) {
+  return args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
+}
 
 export type ChessboardOptions = {
   // id
@@ -220,6 +256,12 @@ export function ChessboardProvider({
   children,
   options,
 }: React.PropsWithChildren<{ options?: ChessboardOptions }>) {
+  const emptySquareStyles = useMemo<ContextType['squareStyles']>(
+    () => ({}),
+    [],
+  );
+  const emptyArrows = useMemo<Arrow[]>(() => [], []);
+
   const {
     // id
     id = 'chessboard',
@@ -234,9 +276,9 @@ export function ChessboardProvider({
     chessboardColumns = 8,
 
     // board and squares styles
-    boardStyle = defaultBoardStyle(chessboardColumns),
+    boardStyle: boardStyleOption,
     squareStyle = defaultSquareStyle,
-    squareStyles = {},
+    squareStyles = emptySquareStyles,
     darkSquareStyle = defaultDarkSquareStyle,
     lightSquareStyle = defaultLightSquareStyle,
     dropSquareStyle = defaultDropSquareStyle,
@@ -262,7 +304,7 @@ export function ChessboardProvider({
 
     // arrows
     allowDrawingArrows = true,
-    arrows = [],
+    arrows = emptyArrows,
     arrowOptions = defaultArrowOptions,
     clearArrowsOnClick = true,
     clearArrowsOnPositionChange = true,
@@ -282,6 +324,15 @@ export function ChessboardProvider({
     onSquareRightClick,
     squareRenderer,
   } = options || {};
+
+  const boardStyle = useMemo(
+    () =>
+      boardStyleOption === undefined
+        ? defaultBoardStyle(chessboardColumns)
+        : boardStyleOption,
+    [boardStyleOption, chessboardColumns],
+  );
+  const dragStarts = useRef(0);
 
   // the piece currently being dragged
   const [draggingPiece, setDraggingPiece] =
@@ -316,6 +367,29 @@ export function ChessboardProvider({
     color: string;
   } | null>(null);
   const [internalArrows, setInternalArrows] = useState<Arrow[]>([]);
+
+  const live = useMemo<LiveState>(
+    () => ({
+      draggingPiece,
+      currentPosition,
+      positionDifferences,
+      newArrowStartSquare,
+      newArrowOverSquare,
+      internalArrows,
+    }),
+    [
+      draggingPiece,
+      currentPosition,
+      positionDifferences,
+      newArrowStartSquare,
+      newArrowOverSquare,
+      internalArrows,
+    ],
+  );
+  const liveRef = useRef(live);
+  useLayoutEffect(() => {
+    liveRef.current = live;
+  }, [live]);
 
   // position we are animating to, if a new position comes in before the animation completes, we will use this to set the new position
   const [waitingForAnimationPosition, setWaitingForAnimationPosition] =
@@ -489,6 +563,7 @@ export function ChessboardProvider({
         return;
       }
 
+      const { internalArrows, newArrowStartSquare } = liveRef.current;
       const arrowExistsIndex = internalArrows.findIndex(
         (arrow) =>
           arrow.startSquare === newArrowStartSquare &&
@@ -545,17 +620,7 @@ export function ChessboardProvider({
         setNewArrowOverSquare(null);
       }
     },
-    [
-      allowDrawingArrows,
-      arrows,
-      // TODO : remove support for legacy arrow color props in future breaking version
-      arrowOptions.color,
-      arrowOptions.secondaryColor,
-      arrowOptions.tertiaryColor,
-      internalArrows,
-      newArrowStartSquare,
-      newArrowOverSquare,
-    ],
+    [allowDrawingArrows, arrows, arrowOptions],
   );
 
   const clearArrows = useCallback(() => {
@@ -612,6 +677,7 @@ export function ChessboardProvider({
 
   const handleDragEnd = useCallback(
     function handleDragEnd(event: DragEndEvent) {
+      const { draggingPiece } = liveRef.current;
       if (!draggingPiece) {
         return;
       }
@@ -656,12 +722,14 @@ export function ChessboardProvider({
         setDraggingPiece(null);
       }
     },
-    [draggingPiece],
+    [onPieceDrop],
   );
 
   const handleDragStart = useCallback(
     // active.id is the id of the piece being dragged
     function handleDragStart({ active }: DragStartEvent) {
+      dragStarts.current++;
+      const { currentPosition } = liveRef.current;
       // the id is either the position of the piece on the board if it's on the board (e.g. "a1", "b2", etc.), or the type of the piece if it's a spare piece (e.g. "wP", "bN", etc.)
       const isSparePiece = active.data.current?.isSparePiece;
 
@@ -684,40 +752,28 @@ export function ChessboardProvider({
       });
       return;
     },
-    [currentPosition],
+    [onPieceDrag],
   );
 
-  const pointerActivationConstraint =
-    dragActivationDistance > 0
-      ? {
-          distance: dragActivationDistance,
-        }
-      : undefined;
+  const pointerSensorOptions = useMemo(
+    () => ({
+      activationConstraint:
+        dragActivationDistance > 0
+          ? { distance: dragActivationDistance }
+          : undefined,
+    }),
+    [dragActivationDistance],
+  );
   const sensors = useSensors(
-    useSensor(RightClickCancelSensor, {
-      activationConstraint: pointerActivationConstraint,
-    }),
+    useSensor(RightClickCancelSensor, pointerSensorOptions),
     useSensor(KeyboardSensor),
-    useSensor(TouchSensor, {
-      activationConstraint: pointerActivationConstraint,
-    }),
+    useSensor(TouchSensor, pointerSensorOptions),
     useSensor(MouseSensor),
   );
 
-  // collision detection that first tries pointer-based detection and then falls back to rectangle intersection for keyboards
-  function collisionDetection(args: Parameters<typeof pointerWithin>[0]) {
-    // if a pointer is found, return those
-    if (args.pointerCoordinates) {
-      return pointerWithin(args);
-    }
-
-    // otherwise fall back to rectangle intersection
-    return rectIntersection(args);
-  }
-
-  return (
-    <ChessboardContext.Provider
-      value={{
+  const settingsContext = useMemo(
+    () => ({
+      settings: {
         // chessboard options
         id,
 
@@ -745,14 +801,12 @@ export function ChessboardProvider({
         animationDurationInMs,
         showAnimations,
 
-        allowDragging,
         allowDragOffBoard,
 
         allowDrawingArrows,
         arrows,
         arrowOptions,
 
-        canDragPiece,
         onMouseOutSquare,
         onMouseOverSquare,
         onPieceClick,
@@ -765,29 +819,74 @@ export function ChessboardProvider({
         // internal state
         board,
         isWrapped: true,
-        draggingPiece,
-        currentPosition,
-        positionDifferences,
-        newArrowStartSquare,
-        newArrowOverSquare,
         setNewArrowStartSquare,
         setNewArrowOverSquare: setNewArrowOverSquareWithModifiers,
-        internalArrows,
         drawArrow,
         clearArrows,
-      }}
-    >
-      <DndContext
-        autoScroll={allowAutoScroll}
-        collisionDetection={collisionDetection}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-        onDragCancel={handleDragCancel}
-        sensors={sensors}
-        id={dndId}
-      >
-        {children}
-      </DndContext>
-    </ChessboardContext.Provider>
+      },
+      liveRef,
+      dragStarts,
+    }),
+    [
+      id,
+      pieces,
+      boardOrientation,
+      chessboardRows,
+      chessboardColumns,
+      boardStyle,
+      squareStyle,
+      squareStyles,
+      darkSquareStyle,
+      lightSquareStyle,
+      dropSquareStyle,
+      draggingPieceStyle,
+      draggingPieceGhostStyle,
+      darkSquareNotationStyle,
+      lightSquareNotationStyle,
+      alphaNotationStyle,
+      numericNotationStyle,
+      showNotation,
+      animationDurationInMs,
+      showAnimations,
+      allowDragOffBoard,
+      allowDrawingArrows,
+      arrows,
+      arrowOptions,
+      onMouseOutSquare,
+      onMouseOverSquare,
+      onPieceClick,
+      onSquareClick,
+      onSquareMouseDown,
+      onSquareMouseUp,
+      onSquareRightClick,
+      squareRenderer,
+      board,
+      setNewArrowOverSquareWithModifiers,
+      drawArrow,
+      clearArrows,
+    ],
+  );
+  const dragRules = useMemo(
+    () => ({ allowDragging, canDragPiece }),
+    [allowDragging, canDragPiece],
+  );
+  return (
+    <ChessboardSettingsContext.Provider value={settingsContext}>
+      <ChessboardLiveContext.Provider value={live}>
+        <ChessboardDragContext.Provider value={dragRules}>
+          <DndContext
+            autoScroll={allowAutoScroll}
+            collisionDetection={collisionDetection}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={handleDragCancel}
+            sensors={sensors}
+            id={dndId}
+          >
+            {children}
+          </DndContext>
+        </ChessboardDragContext.Provider>
+      </ChessboardLiveContext.Provider>
+    </ChessboardSettingsContext.Provider>
   );
 }
