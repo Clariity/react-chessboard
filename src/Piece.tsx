@@ -1,8 +1,8 @@
 import { memo, use, useEffect, useState } from 'react';
 
 import {
-  ChessboardDragContext,
   ChessboardSettingsContext,
+  useCanDragPiece,
 } from './ChessboardProvider.js';
 import type { DraggingPieceDataType, PieceDataType } from './types.js';
 import {
@@ -38,18 +38,15 @@ export const Piece = memo(function Piece({
     pieces,
     onPieceClick,
   } = use(ChessboardSettingsContext)!.settings;
-  const { allowDragging, canDragPiece } = use(ChessboardDragContext)!;
+  const canDrag = useCanDragPiece({
+    piece: { pieceType },
+    isSparePiece,
+    square: position,
+  });
 
   const [animationStyle, setAnimationStyle] = useState(noAnimation);
 
-  let cursorStyle = clone ? 'grabbing' : 'grab';
-  if (
-    !allowDragging ||
-    (canDragPiece &&
-      !canDragPiece({ piece: { pieceType }, isSparePiece, square: position }))
-  ) {
-    cursorStyle = 'pointer';
-  }
+  const cursorStyle = canDrag ? (clone ? 'grabbing' : 'grab') : 'pointer';
 
   useEffect(() => {
     if (moveTo) {

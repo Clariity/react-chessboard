@@ -23,6 +23,7 @@ export type SquareProps = SquareDataType & {
   isOver: boolean;
   pieceType?: string;
   rendererPiece?: PieceDataType;
+  customSquareStyle?: React.CSSProperties;
   ghost: boolean;
   moveTo?: string;
 };
@@ -33,6 +34,7 @@ export const Square = memo(function Square({
   isOver,
   pieceType,
   rendererPiece,
+  customSquareStyle,
   ghost,
   moveTo,
 }: SquareProps) {
@@ -48,7 +50,6 @@ export const Square = memo(function Square({
     chessboardColumns,
     chessboardRows,
     squareStyle,
-    squareStyles,
     darkSquareStyle,
     lightSquareStyle,
     dropSquareStyle,
@@ -302,7 +303,7 @@ export const Square = memo(function Square({
           style={{
             width: '100%',
             height: '100%',
-            ...squareStyles[squareId],
+            ...customSquareStyle,
           }}
         >
           {children}

@@ -1,7 +1,6 @@
 import { useDraggable } from '@dnd-kit/core';
-import { use } from 'react';
 
-import { ChessboardDragContext } from './ChessboardProvider.js';
+import { useCanDragPiece } from './ChessboardProvider.js';
 import type { DraggingPieceDataType, PieceDataType } from './types.js';
 
 type DraggableProps = {
@@ -17,7 +16,11 @@ export function Draggable({
   pieceType,
   position,
 }: DraggableProps) {
-  const { allowDragging, canDragPiece } = use(ChessboardDragContext)!;
+  const canDrag = useCanDragPiece({
+    piece: { pieceType },
+    isSparePiece,
+    square: position,
+  });
 
   const { setNodeRef, attributes, listeners } = useDraggable({
     id: position,
@@ -25,14 +28,7 @@ export function Draggable({
       isSparePiece,
       pieceType,
     },
-    disabled:
-      !allowDragging ||
-      (canDragPiece &&
-        !canDragPiece({
-          piece: { pieceType },
-          isSparePiece,
-          square: position,
-        })),
+    disabled: !canDrag,
   });
 
   return (
