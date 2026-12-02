@@ -1,8 +1,10 @@
+import { use } from 'react';
+
 import { Board } from './Board.js';
 import {
   ChessboardOptions,
   ChessboardProvider,
-  useChessboardContext,
+  ChessboardSettingsContext,
 } from './ChessboardProvider.js';
 
 type ChessboardProps = {
@@ -10,7 +12,7 @@ type ChessboardProps = {
 };
 
 export function Chessboard({ options }: ChessboardProps) {
-  const { isWrapped } = useChessboardContext() ?? { isWrapped: false };
+  const isWrapped = use(ChessboardSettingsContext)?.settings.isWrapped;
 
   if (isWrapped) {
     return <Board />;
