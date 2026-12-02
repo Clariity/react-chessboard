@@ -1,8 +1,10 @@
-import { memo } from 'react';
+import { memo, use, useEffect, useState } from 'react';
 
-import { useChessboardContext } from './ChessboardProvider.js';
+import {
+  ChessboardSettingsContext,
+  useCanDragPiece,
+} from './ChessboardProvider.js';
 import type { DraggingPieceDataType, PieceDataType } from './types.js';
-import { useEffect, useState } from 'react';
 import {
   defaultDraggingPieceGhostStyle,
   defaultDraggingPieceStyle,
@@ -13,43 +15,43 @@ type PieceProps = {
   isSparePiece?: DraggingPieceDataType['isSparePiece'];
   position: DraggingPieceDataType['position'];
   pieceType: PieceDataType['pieceType'];
+  ghost?: boolean;
+  moveTo?: string;
 };
+
+const noAnimation: React.CSSProperties = {};
 
 export const Piece = memo(function Piece({
   clone,
   isSparePiece = false,
   position,
   pieceType,
+  ghost = false,
+  moveTo,
 }: PieceProps) {
   const {
     id,
-    allowDragging,
     animationDurationInMs,
     boardOrientation,
-    canDragPiece,
-    draggingPiece,
     draggingPieceStyle,
     draggingPieceGhostStyle,
     pieces,
-    positionDifferences,
     onPieceClick,
-  } = useChessboardContext();
+  } = use(ChessboardSettingsContext)!.settings;
+  const canDrag = useCanDragPiece({
+    piece: { pieceType },
+    isSparePiece,
+    square: position,
+  });
 
-  const [animationStyle, setAnimationStyle] = useState<React.CSSProperties>({});
+  const [animationStyle, setAnimationStyle] = useState(noAnimation);
 
-  let cursorStyle = clone ? 'grabbing' : 'grab';
-  if (
-    !allowDragging ||
-    (canDragPiece &&
-      !canDragPiece({ piece: { pieceType }, isSparePiece, square: position }))
-  ) {
-    cursorStyle = 'pointer';
-  }
+  const cursorStyle = canDrag ? (clone ? 'grabbing' : 'grab') : 'pointer';
 
   useEffect(() => {
-    if (positionDifferences[position]) {
+    if (moveTo) {
       const sourceSquare = position;
-      const targetSquare = positionDifferences[position];
+      const targetSquare = moveTo;
 
       const squareWidth = document
         .querySelector(`#${id}-square-${sourceSquare}`)
@@ -74,9 +76,9 @@ export const Piece = memo(function Piece({
         zIndex: 10,
       });
     } else {
-      setAnimationStyle({});
+      setAnimationStyle(noAnimation);
     }
-  }, [positionDifferences]);
+  }, [moveTo]);
 
   const PieceSvg = pieces[pieceType];
 
@@ -89,7 +91,7 @@ export const Piece = memo(function Piece({
         ...(clone
           ? { ...defaultDraggingPieceStyle, ...draggingPieceStyle }
           : {}),
-        ...(!clone && draggingPiece?.position === position
+        ...(!clone && ghost
           ? { ...defaultDraggingPieceGhostStyle, ...draggingPieceGhostStyle }
           : {}),
         width: '100%',

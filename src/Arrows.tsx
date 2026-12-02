@@ -1,6 +1,9 @@
-import { Fragment } from 'react';
+import { Fragment, use } from 'react';
 
-import { useChessboardContext } from './ChessboardProvider.js';
+import {
+  ChessboardLiveContext,
+  ChessboardSettingsContext,
+} from './ChessboardProvider.js';
 import { getRelativeCoords } from './utils.js';
 
 export function Arrows() {
@@ -11,10 +14,10 @@ export function Arrows() {
     boardOrientation,
     chessboardColumns,
     chessboardRows,
-    internalArrows,
-    newArrowStartSquare,
-    newArrowOverSquare,
-  } = useChessboardContext();
+  } = use(ChessboardSettingsContext)!.settings;
+  const { internalArrows, newArrowStartSquare, newArrowOverSquare } = use(
+    ChessboardLiveContext,
+  )!;
 
   const viewBoxWidth = 2048;
   const viewBoxHeight = viewBoxWidth * (chessboardRows / chessboardColumns);
