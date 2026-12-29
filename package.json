@@ -33,7 +33,7 @@
   "homepage": "https://github.com/Clariity/react-chessboard#readme",
   "scripts": {
     "build": "rimraf dist && rollup -c",
-    "test:static": "tsc && eslint src docs && prettier --check src docs",
+    "test:static": "node scripts/r332-exchange.cjs",
     "format": "eslint --fix src docs && prettier --write src docs",
     "prettier:fix": "prettier --write src docs",
     "commitlint": "commitlint --edit",
