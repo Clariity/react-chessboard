@@ -1,7 +1,6 @@
 name: CI
 
 permissions:
-  id-token: write
   contents: read
 
 on:
@@ -13,6 +12,8 @@ on:
 jobs:
   static-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
