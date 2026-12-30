@@ -16,26 +16,65 @@ import {
   type SquareRenderer,
 } from '../../../src/index.js';
 
+// `squares` and `pieces` are limits: how many renders the change itself needs.
+// They do not depend on the device. More renders mean that squares or pieces
+// render again although nothing on them changed.
 const scenarios = {
-  S1: 'Replay 60 plies',
-  S2: '100 parent renders with stable options',
-  S3: '100 parent renders with inline options and callbacks',
-  S4: '50 square highlight changes',
-  S5: '10 drags across six squares',
-  S6: 'Replay 60 plies, only the side to move can drag',
-  S7: '100 parent renders with inline style objects',
+  S1: {
+    title: 'Replay 60 plies',
+    reason: 'A move renders 2 squares and 1 piece image, castling 4 and 2.',
+    squares: 124,
+    pieces: 62,
+  },
+  S2: {
+    title: '100 parent renders, same options',
+    reason: 'Nothing on the board changes.',
+    squares: 0,
+    pieces: 0,
+  },
+  S3: {
+    title: '100 parent renders, inline options and callbacks',
+    reason: 'The functions are new, the board looks the same.',
+    squares: 0,
+    pieces: 0,
+  },
+  S4: {
+    title: 'Move a highlight across 50 squares',
+    reason: 'A step renders 2 squares, the first step only 1.',
+    squares: 99,
+    pieces: 0,
+  },
+  S5: {
+    title: '10 drags across six squares',
+    reason:
+      'A drag renders 16 squares, under the pawn and where it was, and 2 images.',
+    squares: 160,
+    pieces: 20,
+  },
+  S6: {
+    title: 'Replay 60 plies, only the side to move can drag',
+    reason: 'Same as S1: a piece that gets a new cursor keeps its image.',
+    squares: 124,
+    pieces: 62,
+  },
+  S7: {
+    title: '100 parent renders, inline style objects',
+    reason: 'The objects are new, the styles in them are the same.',
+    squares: 0,
+    pieces: 0,
+  },
 };
 
 type Scenario = keyof typeof scenarios;
 type Measurement = {
-  commits: number;
   actualDuration: number;
   squares: number;
   pieces: number;
 };
+type Result = Measurement | { error: string };
 type Point = { x: number; y: number };
 
-// One commit can render two squares or all of them, so squares and pieces
+// The profiler does not tell how many squares and pieces rendered, so they
 // are counted on their own: a pass-through square renderer runs on every
 // square render and a wrapped piece set on every piece image render. A piece
 // keeps its image while only its cursor changes, so this counts images, not
@@ -73,6 +112,9 @@ const countingPieces: PieceRenderObject = Object.fromEntries(
     },
   ]),
 );
+
+// S5: the square the board last reported under the dragged pawn.
+let squareUnderDrag: string | null = null;
 
 // S6: a stable predicate that reads game state, as apps with a chess.js
 // instance do. Pieces must follow the turn although the function stays the same.
@@ -163,32 +205,213 @@ async function dragAcrossBoard(
   board: HTMLElement,
   step: (change: () => void) => Promise<void>,
 ) {
-  const [source, ...targets] = dragPath.map((square) => {
-    const cell = board.querySelector(`[data-square="${square}"]`);
-    if (!cell) throw new Error(`Square ${square} was not found.`);
-    return cell;
-  });
-  const piece = source.querySelector('[data-piece]');
-  if (!piece) throw new Error('The pawn on e2 was not found.');
+  function getSquare(square: string) {
+    const element = board.querySelector(`[data-square="${square}"]`);
+    if (!element) throw new Error(`Square ${square} was not found.`);
+    return element;
+  }
 
   function center(element: Element): Point {
     const { left, top, width, height } = element.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
   }
 
-  const start = center(source);
-  const points = targets.map(center);
+  const [source, ...targets] = dragPath;
+  const piece = getSquare(source).querySelector('[data-piece]');
+  if (!piece) throw new Error('The pawn on e2 was not found.');
+
+  const start = center(piece);
   const document = board.ownerDocument;
+  squareUnderDrag = null;
   await step(() => {
     dispatchDragEvent(piece, 'down', start);
     // The first move past the activation distance starts the drag.
     dispatchDragEvent(document, 'move', { x: start.x + 2, y: start.y });
   });
-  for (const point of points) {
-    await step(() => dispatchDragEvent(document, 'move', point));
+  for (const target of targets) {
+    // A slow device needs more than a frame to notice the square, and a
+    // scroll moves it, so the pointer keeps moving there until it is noticed.
+    for (let attempt = 0; squareUnderDrag !== target; attempt++) {
+      const { x, y } = center(getSquare(target));
+      if (attempt === 60) {
+        dispatchDragEvent(document, 'up', { x, y });
+        throw new Error(`The drag did not reach ${target}.`);
+      }
+      await step(() =>
+        dispatchDragEvent(document, 'move', { x: x + (attempt % 2), y }),
+      );
+    }
   }
   await step(() =>
-    dispatchDragEvent(document, 'up', points[points.length - 1]),
+    dispatchDragEvent(
+      document,
+      'up',
+      center(getSquare(targets[targets.length - 1])),
+    ),
+  );
+}
+
+const pointerEvents = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'mousedown',
+  'mousemove',
+  'mouseup',
+  'mouseover',
+  'mouseout',
+  'touchstart',
+  'touchend',
+  'contextmenu',
+];
+
+// The board cannot tell the real pointer from the scripted one: moving the
+// mouse pulled the dragged pawn away or rendered extra squares. Only real
+// events are trusted, so during a run they stop at the window.
+async function withoutRealPointer(work: () => Promise<void>) {
+  const stopReal = (event: Event) => {
+    if (event.isTrusted) event.stopImmediatePropagation();
+  };
+  for (const type of pointerEvents) {
+    window.addEventListener(type, stopReal, true);
+  }
+  try {
+    await work();
+  } finally {
+    for (const type of pointerEvents) {
+      window.removeEventListener(type, stopReal, true);
+    }
+  }
+}
+
+const verdictColors = {
+  'Too many': '#cf222e',
+  Failed: '#cf222e',
+  OK: '#1a7f37',
+  'Not run': '#666',
+};
+type Verdict = keyof typeof verdictColors;
+
+function getVerdict(scenario: Scenario, result?: Result): Verdict {
+  if (!result) return 'Not run';
+  if ('error' in result) return 'Failed';
+  const { squares, pieces } = scenarios[scenario];
+  return result.squares <= squares && result.pieces <= pieces
+    ? 'OK'
+    : 'Too many';
+}
+
+function Summary({ results }: { results: Partial<Record<Scenario, Result>> }) {
+  const verdicts = (Object.keys(scenarios) as Scenario[]).map((scenario) =>
+    getVerdict(scenario, results[scenario]),
+  );
+  // the worst verdicts come first
+  const present = (Object.keys(verdictColors) as Verdict[]).filter((verdict) =>
+    verdicts.includes(verdict),
+  );
+
+  if (present.length === 1 && present[0] === 'Not run') {
+    return 'Run a scenario to see its result.';
+  }
+  if (present.length === 1 && present[0] === 'OK') {
+    return (
+      <span style={{ color: verdictColors.OK }}>
+        All {verdicts.length} scenarios are OK.
+      </span>
+    );
+  }
+  return present.map((verdict, index) => (
+    <span key={verdict} style={{ color: verdictColors[verdict] }}>
+      {index > 0 && ', '}
+      {verdict}: {verdicts.filter((other) => other === verdict).length}
+    </span>
+  ));
+}
+
+const headerStyle: React.CSSProperties = {
+  padding: '8px 6px',
+  textAlign: 'left',
+  verticalAlign: 'bottom',
+};
+const cellStyle: React.CSSProperties = {
+  padding: '8px 6px',
+  borderTop: '1px solid #ddd',
+  textAlign: 'left',
+  verticalAlign: 'top',
+};
+const numberStyle: React.CSSProperties = {
+  ...cellStyle,
+  textAlign: 'right',
+  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
+};
+
+function CountCell({ count, limit }: { count?: number; limit: number }) {
+  let color: string | undefined;
+  if (count === undefined) color = verdictColors['Not run'];
+  else if (count > limit) color = verdictColors['Too many'];
+
+  return (
+    <td style={{ ...numberStyle, color }}>
+      {count ?? '?'} / {limit}
+    </td>
+  );
+}
+
+function ScenarioRow({
+  scenario,
+  result,
+  running,
+  onRun,
+}: {
+  scenario: Scenario;
+  result?: Result;
+  running: Scenario | null;
+  onRun: () => void;
+}) {
+  const { title, reason, squares, pieces } = scenarios[scenario];
+  const measured = result && 'squares' in result ? result : null;
+  const verdict = getVerdict(scenario, result);
+
+  return (
+    <tr>
+      <td style={cellStyle}>
+        <button
+          type="button"
+          onClick={onRun}
+          disabled={running !== null}
+          style={{ whiteSpace: 'nowrap' }}
+        >
+          Run {scenario}
+        </button>
+      </td>
+      <th scope="row" style={{ ...cellStyle, fontWeight: 'normal' }}>
+        <strong>{title}</strong>
+        <div style={{ color: '#666', fontSize: '0.9em' }}>{reason}</div>
+        {result && 'error' in result && (
+          <div role="alert" style={{ color: verdictColors.Failed }}>
+            {result.error}
+          </div>
+        )}
+      </th>
+      <CountCell count={measured?.squares} limit={squares} />
+      <CountCell count={measured?.pieces} limit={pieces} />
+      <td style={numberStyle}>{measured?.actualDuration.toFixed(1)}</td>
+      <td
+        style={{
+          ...cellStyle,
+          color:
+            running === scenario
+              ? verdictColors['Not run']
+              : verdictColors[verdict],
+          fontWeight: 'bold',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {running === scenario ? 'Running…' : verdict}
+      </td>
+    </tr>
   );
 }
 
@@ -196,16 +419,12 @@ function RenderCountsBenchmark() {
   const board = useRef<HTMLDivElement>(null);
   const [running, setRunning] = useState<Scenario | null>(null);
   const [runNumber, setRunNumber] = useState(0);
-  const [counter, setCounter] = useState(0);
+  const [, setCounter] = useState(0);
   const [options, setOptions] = useState(baseOptions);
-  const [results, setResults] = useState<
-    Partial<Record<Scenario, Measurement>>
-  >({});
-  const [error, setError] = useState<string | null>(null);
+  const [results, setResults] = useState<Partial<Record<Scenario, Result>>>({});
 
   const onRender: ProfilerOnRenderCallback = (_, __, actualDuration) => {
     if (sample.current) {
-      sample.current.commits++;
       sample.current.actualDuration += actualDuration;
     }
   };
@@ -221,7 +440,6 @@ function RenderCountsBenchmark() {
     if (running || !root) return;
 
     const result: Measurement = {
-      commits: 0,
       actualDuration: 0,
       squares: 0,
       pieces: 0,
@@ -229,6 +447,9 @@ function RenderCountsBenchmark() {
     let didDrop = false;
     const dragOptions: ChessboardOptions = {
       ...baseOptions,
+      onMouseOverSquare: ({ square }) => {
+        squareUnderDrag = square;
+      },
       onPieceDrop: ({ sourceSquare, targetSquare }) => {
         didDrop = sourceSquare === 'e2' && targetSquare === 'e4';
         if (didDrop) setOptions({ ...dragOptions, position: dropPosition });
@@ -240,7 +461,6 @@ function RenderCountsBenchmark() {
       await step(() =>
         flushSync(() => {
           setRunning(scenario);
-          setError(null);
           setCounter(0);
           setRunNumber((previous) => previous + 1);
           sideToMove = 'w';
@@ -253,7 +473,7 @@ function RenderCountsBenchmark() {
           );
         }),
       );
-      root.scrollIntoView({ block: 'nearest' });
+      await step(() => root.scrollIntoView({ block: 'nearest' }));
       sample.current = result;
 
       if (scenario === 'S1' || scenario === 'S6') {
@@ -299,7 +519,8 @@ function RenderCountsBenchmark() {
       setResults((previous) => ({ ...previous, [scenario]: result }));
     } catch (failure) {
       if (board.current) {
-        setError(`${scenario} failed. ${String(failure)}`);
+        const error = failure instanceof Error ? failure.message : 'Unknown';
+        setResults((previous) => ({ ...previous, [scenario]: { error } }));
       }
     } finally {
       sample.current = null;
@@ -323,45 +544,68 @@ function RenderCountsBenchmark() {
         : options;
 
   return (
-    <div style={{ maxWidth: 500, margin: '0 auto' }}>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Scenario</th>
-            <th scope="col">Commits</th>
-            <th scope="col">Square renders</th>
-            <th scope="col">Piece image renders</th>
-            <th scope="col">Total actual duration (ms)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(Object.keys(scenarios) as Scenario[]).map((scenario) => (
-            <tr key={scenario}>
-              <th scope="row">
-                <button
-                  type="button"
-                  onClick={() => void run(scenario)}
-                  disabled={running !== null}
-                >
-                  {scenario} {scenarios[scenario]}
-                </button>
-              </th>
-              <td>{results[scenario]?.commits ?? '—'}</td>
-              <td>{results[scenario]?.squares ?? '—'}</td>
-              <td>{results[scenario]?.pieces ?? '—'}</td>
-              <td>{results[scenario]?.actualDuration.toFixed(2) ?? '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p role="status">
-        {running ? `Running ${running}…` : `Parent updates: ${counter}`}
-      </p>
-      {error && <p role="alert">{error}</p>}
-      <div ref={board}>
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 24,
+        alignItems: 'flex-start',
+        fontFamily: 'sans-serif',
+        fontSize: 13,
+        lineHeight: 1.4,
+      }}
+    >
+      <div ref={board} style={{ flex: '1 1 300px', maxWidth: 440 }}>
         <Profiler key={runNumber} id="Chessboard" onRender={onRender}>
           <Chessboard options={boardOptions} />
         </Profiler>
+      </div>
+      <div style={{ flex: '1 1 540px', minWidth: 0, overflowX: 'auto' }}>
+        <p style={{ margin: '0 0 8px' }}>
+          Counts are shown as renders / limit. The limit is what the scenario
+          needs when only the squares and pieces that changed render. Time
+          depends on the device and has no limit.
+        </p>
+        <p role="status" style={{ margin: '0 0 8px', fontWeight: 'bold' }}>
+          {running ? `Running ${running}…` : <Summary results={results} />}
+        </p>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <td />
+              <th scope="col" style={headerStyle}>
+                Scenario
+              </th>
+              <th scope="col" style={{ ...headerStyle, textAlign: 'right' }}>
+                Square
+                <br />
+                renders
+              </th>
+              <th scope="col" style={{ ...headerStyle, textAlign: 'right' }}>
+                Piece image
+                <br />
+                renders
+              </th>
+              <th scope="col" style={{ ...headerStyle, textAlign: 'right' }}>
+                Time, ms
+              </th>
+              <th scope="col" style={headerStyle}>
+                Result
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {(Object.keys(scenarios) as Scenario[]).map((scenario) => (
+              <ScenarioRow
+                key={scenario}
+                scenario={scenario}
+                result={results[scenario]}
+                running={running}
+                onRun={() => void withoutRealPointer(() => run(scenario))}
+              />
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );
