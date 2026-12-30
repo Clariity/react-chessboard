@@ -1,8 +1,10 @@
+import { use, useLayoutEffect } from 'react';
+
 import { Board } from './Board.js';
 import {
   ChessboardOptions,
   ChessboardProvider,
-  useChessboardContext,
+  ChessboardSettingsContext,
 } from './ChessboardProvider.js';
 
 type ChessboardProps = {
@@ -10,9 +12,15 @@ type ChessboardProps = {
 };
 
 export function Chessboard({ options }: ChessboardProps) {
-  const { isWrapped } = useChessboardContext() ?? { isWrapped: false };
+  const settings = use(ChessboardSettingsContext);
 
-  if (isWrapped) {
+  // Inside a ChessboardProvider this component can render while the provider
+  // does not: pieces then ask canDragPiece again, as after a provider render.
+  useLayoutEffect(() => {
+    settings?.store.notify();
+  });
+
+  if (settings) {
     return <Board />;
   }
 

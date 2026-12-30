@@ -15,9 +15,11 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {
@@ -139,9 +141,136 @@ type ContextType = {
   clearArrows: () => void;
 };
 
-const ChessboardContext = createContext<ContextType | null>(null);
+export const ChessboardContext = createContext<ContextType | null>(null);
 
 export const useChessboardContext = () => use(ChessboardContext) as ContextType;
+
+// What squares and pieces render with. Moves, drags, arrows and new handler
+// functions leave it as it is, so a square or piece re-renders only when its
+// own props change (Render Counts story, S1 and S3).
+type Settings = Pick<
+  ContextType,
+  | 'id'
+  | 'pieces'
+  | 'boardOrientation'
+  | 'chessboardRows'
+  | 'chessboardColumns'
+  | 'squareStyle'
+  | 'darkSquareStyle'
+  | 'lightSquareStyle'
+  | 'dropSquareStyle'
+  | 'draggingPieceStyle'
+  | 'draggingPieceGhostStyle'
+  | 'darkSquareNotationStyle'
+  | 'lightSquareNotationStyle'
+  | 'alphaNotationStyle'
+  | 'numericNotationStyle'
+  | 'showNotation'
+  | 'animationDurationInMs'
+  | 'squareRenderer'
+> & { store: BoardStore };
+
+export const ChessboardSettingsContext = createContext<Settings | null>(null);
+
+export const useChessboardSettings = () => use(ChessboardSettingsContext)!;
+
+// The context of the board's last render. Event handlers and effects read it
+// when they run, so squares and pieces need not re-render to stay current.
+function createBoardStore() {
+  const listeners = new Set<() => void>();
+  return {
+    context: null as unknown as ContextType, // set in the provider's first render
+    notify: () => listeners.forEach((listener) => listener()),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+type BoardStore = ReturnType<typeof createBoardStore>;
+
+// Selects from the context after every board render and re-renders only when
+// the selection changes. Pieces ask canDragPiece again each time, as they did
+// when every piece re-rendered with the board: a stable function can read
+// state such as whose turn it is (Render Counts story, S6).
+export function useBoardState<T>(select: (context: ContextType) => T) {
+  const { store } = useChessboardSettings();
+  const getSnapshot = () => select(store.context);
+  return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+}
+
+// The answer is a snapshot, so it must be a boolean: a function that returns a
+// new object each time, such as a match() result, would re-render forever.
+export const useCanDragPiece = (piece: PieceHandlerArgs) =>
+  useBoardState(
+    ({ allowDragging, canDragPiece }) =>
+      allowDragging && (!canDragPiece || !!canDragPiece(piece)),
+  );
+
+function isPlainData(value: unknown): value is Record<string, unknown> {
+  return (
+    Array.isArray(value) ||
+    (typeof value === 'object' &&
+      value !== null &&
+      Object.getPrototypeOf(value) === Object.prototype)
+  );
+}
+
+// Returns next, with every part that equals previous's replaced by previous's
+// object, or previous itself when all of it is equal. Only the context, its
+// options and their entries (a square's style, an arrow, a piece) are compared
+// part by part; deeper values are compared by identity, so app data kept in
+// an arrow or a piece is not walked.
+function keepEqual<T>(previous: T, next: T, depth = 3): T {
+  if (
+    previous === next ||
+    depth === 0 ||
+    !isPlainData(previous) ||
+    !isPlainData(next) ||
+    Array.isArray(previous) !== Array.isArray(next)
+  ) {
+    return next;
+  }
+  const keys = Object.keys(next);
+  let equal = keys.length === Object.keys(previous).length;
+  const values = keys.map((key) => {
+    const value = keepEqual(previous[key], next[key], depth - 1);
+    equal &&= key in previous && value === previous[key];
+    return value;
+  });
+  if (equal) {
+    return previous;
+  }
+  return (
+    Array.isArray(next)
+      ? values
+      : Object.fromEntries(keys.map((key, i) => [key, values[i]]))
+  ) as T;
+}
+
+// Inline options are new objects on every parent render. Parts equal to the
+// last committed render's keep their objects, so memoized squares and pieces
+// see no change (Render Counts story, S7).
+function useEqual<T>(value: T) {
+  const previous = useRef(value);
+  const equal = keepEqual(previous.current, value);
+  useLayoutEffect(() => {
+    previous.current = equal;
+  });
+  return equal;
+}
+
+// The context stays the same object while nothing in it changes, and the
+// store gets it after every render.
+function useBoardContext(store: BoardStore, context: ContextType) {
+  const value = useEqual(context);
+  store.context ??= value; // pieces read it in their first render
+  useLayoutEffect(() => {
+    store.context = value;
+    store.notify();
+  });
+  return value;
+}
 
 export type ChessboardOptions = {
   // id
@@ -216,6 +345,10 @@ export type ChessboardOptions = {
   squareRenderer?: SquareRenderer;
 };
 
+// A new array on every render would give drawArrow, and so the context, a new
+// identity each time.
+const noArrows: Arrow[] = [];
+
 export function ChessboardProvider({
   children,
   options,
@@ -262,7 +395,7 @@ export function ChessboardProvider({
 
     // arrows
     allowDrawingArrows = true,
-    arrows = [],
+    arrows = noArrows,
     arrowOptions = defaultArrowOptions,
     clearArrowsOnClick = true,
     clearArrowsOnPositionChange = true,
@@ -597,7 +730,12 @@ export function ChessboardProvider({
             : arrowOptions.color;
       }
       if (square) {
-        setNewArrowOverSquare({ square, color });
+        // mouseover also bubbles up from the square's piece and notation
+        setNewArrowOverSquare((previous) =>
+          previous?.square === square && previous.color === color
+            ? previous
+            : { square, color },
+        );
       } else {
         setNewArrowOverSquare(null);
       }
@@ -656,7 +794,7 @@ export function ChessboardProvider({
         setDraggingPiece(null);
       }
     },
-    [draggingPiece],
+    [draggingPiece, onPieceDrop],
   );
 
   const handleDragStart = useCallback(
@@ -684,25 +822,47 @@ export function ChessboardProvider({
       });
       return;
     },
-    [currentPosition],
+    [currentPosition, onPieceDrag],
   );
 
-  const pointerActivationConstraint =
-    dragActivationDistance > 0
-      ? {
-          distance: dragActivationDistance,
-        }
-      : undefined;
+  // New sensor options re-render every drag and drop wrapper through dnd-kit.
+  const pointerSensorOptions = useEqual({
+    activationConstraint:
+      dragActivationDistance > 0
+        ? {
+            distance: dragActivationDistance,
+          }
+        : undefined,
+  });
   const sensors = useSensors(
-    useSensor(RightClickCancelSensor, {
-      activationConstraint: pointerActivationConstraint,
-    }),
+    useSensor(RightClickCancelSensor, pointerSensorOptions),
     useSensor(KeyboardSensor),
-    useSensor(TouchSensor, {
-      activationConstraint: pointerActivationConstraint,
-    }),
+    useSensor(TouchSensor, pointerSensorOptions),
     useSensor(MouseSensor),
   );
+
+  const [store] = useState(createBoardStore);
+  const settings = useEqual({
+    id,
+    pieces,
+    boardOrientation,
+    chessboardRows,
+    chessboardColumns,
+    squareStyle,
+    darkSquareStyle,
+    lightSquareStyle,
+    dropSquareStyle,
+    draggingPieceStyle,
+    draggingPieceGhostStyle,
+    darkSquareNotationStyle,
+    lightSquareNotationStyle,
+    alphaNotationStyle,
+    numericNotationStyle,
+    showNotation,
+    animationDurationInMs,
+    squareRenderer,
+    store,
+  });
 
   // collision detection that first tries pointer-based detection and then falls back to rectangle intersection for keyboards
   function collisionDetection(args: Parameters<typeof pointerWithin>[0]) {
@@ -717,7 +877,7 @@ export function ChessboardProvider({
 
   return (
     <ChessboardContext.Provider
-      value={{
+      value={useBoardContext(store, {
         // chessboard options
         id,
 
@@ -775,7 +935,7 @@ export function ChessboardProvider({
         internalArrows,
         drawArrow,
         clearArrows,
-      }}
+      })}
     >
       <DndContext
         autoScroll={allowAutoScroll}
@@ -786,7 +946,9 @@ export function ChessboardProvider({
         sensors={sensors}
         id={dndId}
       >
-        {children}
+        <ChessboardSettingsContext value={settings}>
+          {children}
+        </ChessboardSettingsContext>
       </DndContext>
     </ChessboardContext.Provider>
   );

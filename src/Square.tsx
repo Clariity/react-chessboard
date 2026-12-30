@@ -1,6 +1,9 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, use, useEffect, useRef, useState } from 'react';
 
-import { useChessboardContext } from './ChessboardProvider.js';
+import {
+  ChessboardContext,
+  useChessboardSettings,
+} from './ChessboardProvider.js';
 import {
   defaultAlphaNotationStyle,
   defaultDarkSquareNotationStyle,
@@ -11,21 +14,27 @@ import {
   defaultNumericNotationStyle,
   defaultSquareStyle,
 } from './defaults.js';
+import { Draggable } from './Draggable.js';
+import { Piece } from './Piece.js';
 import { SquareDataType } from './types.js';
 import { columnIndexToChessColumn, isTouchEndWithinSquare } from './utils.js';
 
-type SquareProps = {
-  children?: React.ReactNode;
+export type SquareProps = {
   squareId: SquareDataType['squareId'];
   isLightSquare: SquareDataType['isLightSquare'];
   isOver: boolean;
+  pieceType?: string;
+  customSquareStyle?: React.CSSProperties;
+  moveTo?: string;
 };
 
 export const Square = memo(function Square({
-  children,
   squareId,
   isLightSquare,
   isOver,
+  pieceType,
+  customSquareStyle,
+  moveTo,
 }: SquareProps) {
   // track if we are drawing an arrow so that onSquareRightClick is not fired when we finish drawing an arrow
   const [isDrawingArrow, setIsDrawingArrow] = useState(false);
@@ -33,14 +42,10 @@ export const Square = memo(function Square({
 
   const {
     id,
-    allowDrawingArrows,
     boardOrientation,
     chessboardColumns,
     chessboardRows,
-    currentPosition,
-    draggingPiece,
     squareStyle,
-    squareStyles,
     darkSquareStyle,
     lightSquareStyle,
     dropSquareStyle,
@@ -49,19 +54,15 @@ export const Square = memo(function Square({
     alphaNotationStyle,
     numericNotationStyle,
     showNotation,
-    onMouseOutSquare,
-    onMouseOverSquare,
-    onSquareClick,
-    onSquareMouseDown,
-    onSquareMouseUp,
-    onSquareRightClick,
     squareRenderer,
-    newArrowStartSquare,
-    setNewArrowStartSquare,
-    setNewArrowOverSquare,
-    drawArrow,
-    clearArrows,
-  } = useChessboardContext();
+    store,
+  } = useChessboardSettings();
+  // Built from the square's own piece type: a move re-renders only squares
+  // whose piece changed, and handlers report the piece the square shows.
+  const piece = pieceType === undefined ? null : { pieceType };
+  // Only a square under a drag or a touch re-renders with the board, so that
+  // its effects below see a drag start and the position change.
+  const live = isOver || isClickingOnMobile ? use(ChessboardContext) : null;
 
   // track previous isOver to only fire onMouseOutSquare on transition
   const prevIsOverRef = useRef(isOver);
@@ -69,26 +70,35 @@ export const Square = memo(function Square({
   // handle firing onMouseOverSquare and onMouseOutSquare during drag operations
   // as onMouseOver and onMouseLeave do not fire during dragging
   useEffect(() => {
+    const { draggingPiece, onMouseOutSquare, onMouseOverSquare } =
+      store.context;
     if (isOver && draggingPiece) {
       onMouseOverSquare?.({
-        piece: currentPosition[squareId] ?? null,
+        piece,
         square: squareId,
       });
     } else if (!isOver && draggingPiece && prevIsOverRef.current) {
       onMouseOutSquare?.({
-        piece: currentPosition[squareId] ?? null,
+        piece,
         square: squareId,
       });
     }
     prevIsOverRef.current = isOver;
-  }, [currentPosition, draggingPiece, isOver, squareId]);
+  }, [live?.currentPosition, live?.draggingPiece, isOver, squareId]);
 
   // if we are dragging a piece, we are no longer clicking on mobile as that is a drag operation, so reset the clicking on mobile state
   useEffect(() => {
-    if (draggingPiece && isClickingOnMobile) {
+    if (live?.draggingPiece && isClickingOnMobile) {
       setIsClickingOnMobile(false);
     }
-  }, [draggingPiece, isClickingOnMobile]);
+  }, [live?.draggingPiece, isClickingOnMobile]);
+
+  const children =
+    pieceType === undefined ? null : (
+      <Draggable isSparePiece={false} position={squareId} pieceType={pieceType}>
+        <Piece pieceType={pieceType} position={squareId} moveTo={moveTo} />
+      </Draggable>
+    );
 
   const column = squareId.match(/^[a-z]+/)?.[0];
   const row = squareId.match(/\d+$/)?.[0];
@@ -108,9 +118,10 @@ export const Square = memo(function Square({
       data-row={row}
       data-square={squareId}
       onClick={(e) => {
+        const { onSquareClick } = store.context;
         if (e.button === 0) {
           onSquareClick?.({
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           });
         }
@@ -120,6 +131,7 @@ export const Square = memo(function Square({
         setIsClickingOnMobile(true);
       }}
       onTouchEnd={(e) => {
+        const { onSquareClick } = store.context;
         // Prevent default to avoid double-firing with onClick on some devices
         e.preventDefault();
 
@@ -128,24 +140,31 @@ export const Square = memo(function Square({
 
         if (within && isClickingOnMobile) {
           onSquareClick?.({
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           });
         }
         setIsClickingOnMobile(false);
       }}
       onContextMenu={(e) => {
+        const { onSquareRightClick } = store.context;
         e.preventDefault();
 
         if (!isDrawingArrow) {
           onSquareRightClick?.({
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           });
         }
         setIsDrawingArrow(false);
       }}
       onMouseDown={(e) => {
+        const {
+          allowDrawingArrows,
+          clearArrows,
+          onSquareMouseDown,
+          setNewArrowStartSquare,
+        } = store.context;
         if (e.button === 0) {
           clearArrows();
         }
@@ -154,13 +173,21 @@ export const Square = memo(function Square({
         }
         onSquareMouseDown?.(
           {
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           },
           e,
         );
       }}
       onMouseUp={(e) => {
+        const {
+          allowDrawingArrows,
+          drawArrow,
+          newArrowStartSquare,
+          onSquareMouseUp,
+          setNewArrowOverSquare,
+          setNewArrowStartSquare,
+        } = store.context;
         if (e.button === 2) {
           if (
             allowDrawingArrows &&
@@ -182,13 +209,20 @@ export const Square = memo(function Square({
         }
         onSquareMouseUp?.(
           {
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           },
           e,
         );
       }}
       onMouseOver={(e) => {
+        const {
+          allowDrawingArrows,
+          draggingPiece,
+          newArrowStartSquare,
+          onMouseOverSquare,
+          setNewArrowOverSquare,
+        } = store.context;
         // right mouse button is held down and we are drawing an arrow
         if (
           e.buttons === 2 &&
@@ -210,16 +244,17 @@ export const Square = memo(function Square({
         // don't fire when dragging as that is handled by the useEffect
         if (!draggingPiece) {
           onMouseOverSquare?.({
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           });
         }
       }}
       onMouseLeave={() => {
+        const { draggingPiece, onMouseOutSquare } = store.context;
         // don't fire when dragging as that is handled by the useEffect
         if (!draggingPiece) {
           onMouseOutSquare?.({
-            piece: currentPosition[squareId] ?? null,
+            piece,
             square: squareId,
           });
         }
@@ -270,7 +305,7 @@ export const Square = memo(function Square({
       ) : null}
 
       {squareRenderer?.({
-        piece: currentPosition[squareId] ?? null,
+        piece,
         square: squareId,
         children,
       }) || (
@@ -278,7 +313,7 @@ export const Square = memo(function Square({
           style={{
             width: '100%',
             height: '100%',
-            ...squareStyles[squareId],
+            ...customSquareStyle,
           }}
         >
           {children}

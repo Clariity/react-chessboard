@@ -1,9 +1,22 @@
-import { Fragment } from 'react';
+import { Fragment, memo } from 'react';
 
 import { useChessboardContext } from './ChessboardProvider.js';
 import { getRelativeCoords } from './utils.js';
 
-export function Arrows() {
+type ArrowsProps = Pick<
+  ReturnType<typeof useChessboardContext>,
+  | 'id'
+  | 'arrows'
+  | 'arrowOptions'
+  | 'boardOrientation'
+  | 'chessboardColumns'
+  | 'chessboardRows'
+  | 'internalArrows'
+  | 'newArrowStartSquare'
+  | 'newArrowOverSquare'
+>;
+
+export const Arrows = memo(function Arrows(props: ArrowsProps) {
   const {
     id,
     arrows,
@@ -14,7 +27,7 @@ export function Arrows() {
     internalArrows,
     newArrowStartSquare,
     newArrowOverSquare,
-  } = useChessboardContext();
+  } = props;
 
   const viewBoxWidth = 2048;
   const viewBoxHeight = viewBoxWidth * (chessboardRows / chessboardColumns);
@@ -185,4 +198,4 @@ export function Arrows() {
       })}
     </svg>
   );
-}
+});

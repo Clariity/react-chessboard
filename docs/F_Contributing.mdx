@@ -1,4 +1,6 @@
-import { Meta } from '@storybook/blocks';
+import { Canvas, Meta } from '@storybook/blocks';
+
+import * as RenderCountsStories from './stories/performance/RenderCounts.stories';
 
 <Meta title="Developers/Contributing to react-chessboard" />
 
@@ -151,3 +153,11 @@ Development dependencies should also be kept minimal but include necessary tooli
 - Use ARIA attributes for interactive elements
 - Ensure keyboard interactions are available
 - Provide clear feedback for user actions
+
+### Performance
+
+A change on the board should render only the squares and pieces it touches. If you change how the board renders, run these scenarios and check that each one says OK.
+
+"Too many" means that squares or pieces render again although nothing on them changed. A common cause is a context value or a prop that is a new object on every render. The counts are the same on every run, so even a small excess comes from your change. If the change really needs more renders, raise the limit in [`RenderCounts.stories.tsx`](https://github.com/Clariity/react-chessboard/blob/main/docs/stories/performance/RenderCounts.stories.tsx).
+
+<Canvas of={RenderCountsStories.RenderCounts} sourceState="none" />

@@ -357,6 +357,8 @@ Controls whether a piece can be dragged.
 
 **Standard use case:** Restricting piece dragging to certain pieces or squares.
 
+The board checks every piece again each time `ChessboardProvider` or `Chessboard` renders, so the function can read state such as whose turn it is. Only pieces whose answer changed are drawn again.
+
 <Canvas of={CanDragPieceStories.CanDragPiece} />
 
 ### `options.chessboardColumns`
@@ -816,6 +818,8 @@ Record<
 
 **Standard use case:** Using custom piece designs or implementing different piece sets.
 
+A piece's image is drawn again when the piece moves to another square or when `pieces` holds a different function for its type. Make each function depend only on its props, and keep the functions stable: a new function re-renders every square and piece and redraws every piece of its type. A new object that holds the same functions changes nothing.
+
 <Canvas of={PiecesStories.Pieces} />
 
 ### `options.position`
@@ -871,6 +875,8 @@ Controls the rendering of squares on the board. This allows you to fully replace
 ```
 
 **Standard use case:** Customizing the appearance of squares to match your application's theme.
+
+A square calls the renderer again when something on that square changes, when you pass a different function, or when one of these options changes: `id`, `pieces`, `boardOrientation`, `chessboardRows`, `chessboardColumns`, `showNotation`, `animationDurationInMs`, and the square, notation and dragging piece styles. Other options, such as `allowDragging`, `arrows` or the handlers, do not call it again. Define the renderer outside your component or wrap it in `useCallback`, and make its output depend only on its arguments: a new function on every render redraws all squares every time.
 
 <Canvas of={SquareRendererStories.SquareRenderer} />
 

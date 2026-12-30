@@ -1,6 +1,10 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 
-import { useChessboardContext } from './ChessboardProvider.js';
+import {
+  useBoardState,
+  useCanDragPiece,
+  useChessboardSettings,
+} from './ChessboardProvider.js';
 import type { DraggingPieceDataType, PieceDataType } from './types.js';
 import { useEffect, useState } from 'react';
 import {
@@ -13,43 +17,48 @@ type PieceProps = {
   isSparePiece?: DraggingPieceDataType['isSparePiece'];
   position: DraggingPieceDataType['position'];
   pieceType: PieceDataType['pieceType'];
+  moveTo?: string;
 };
+
+const noAnimation: React.CSSProperties = {};
 
 export const Piece = memo(function Piece({
   clone,
   isSparePiece = false,
   position,
   pieceType,
+  moveTo,
 }: PieceProps) {
   const {
     id,
-    allowDragging,
     animationDurationInMs,
     boardOrientation,
-    canDragPiece,
-    draggingPiece,
     draggingPieceStyle,
     draggingPieceGhostStyle,
     pieces,
-    positionDifferences,
-    onPieceClick,
-  } = useChessboardContext();
+    store,
+  } = useChessboardSettings();
+  const canDrag = useCanDragPiece({
+    piece: { pieceType },
+    isSparePiece,
+    square: position,
+  });
+  const isGhost = useBoardState(
+    ({ draggingPiece }) => !clone && draggingPiece?.position === position,
+  );
 
-  const [animationStyle, setAnimationStyle] = useState<React.CSSProperties>({});
+  const [animationStyle, setAnimationStyle] =
+    useState<React.CSSProperties>(noAnimation);
 
   let cursorStyle = clone ? 'grabbing' : 'grab';
-  if (
-    !allowDragging ||
-    (canDragPiece &&
-      !canDragPiece({ piece: { pieceType }, isSparePiece, square: position }))
-  ) {
+  if (!canDrag) {
     cursorStyle = 'pointer';
   }
 
   useEffect(() => {
-    if (positionDifferences[position]) {
+    if (moveTo) {
       const sourceSquare = position;
-      const targetSquare = positionDifferences[position];
+      const targetSquare = moveTo;
 
       const squareWidth = document
         .querySelector(`#${id}-square-${sourceSquare}`)
@@ -74,11 +83,17 @@ export const Piece = memo(function Piece({
         zIndex: 10,
       });
     } else {
-      setAnimationStyle({});
+      setAnimationStyle(noAnimation);
     }
-  }, [positionDifferences]);
+  }, [moveTo]);
 
   const PieceSvg = pieces[pieceType];
+  // A new cursor or ghost style changes only the wrapper, so the image is not
+  // drawn again (Render Counts story, S6).
+  const pieceImage = useMemo(
+    () => <PieceSvg square={position} />,
+    [PieceSvg, position],
+  );
 
   return (
     <div
@@ -89,7 +104,7 @@ export const Piece = memo(function Piece({
         ...(clone
           ? { ...defaultDraggingPieceStyle, ...draggingPieceStyle }
           : {}),
-        ...(!clone && draggingPiece?.position === position
+        ...(isGhost
           ? { ...defaultDraggingPieceGhostStyle, ...draggingPieceGhostStyle }
           : {}),
         width: '100%',
@@ -98,10 +113,14 @@ export const Piece = memo(function Piece({
         touchAction: 'none', // prevent zooming and scrolling on touch devices
       }}
       onClick={() =>
-        onPieceClick?.({ isSparePiece, piece: { pieceType }, square: position })
+        store.context.onPieceClick?.({
+          isSparePiece,
+          piece: { pieceType },
+          square: position,
+        })
       }
     >
-      <PieceSvg square={position} />
+      {pieceImage}
     </div>
   );
 });
